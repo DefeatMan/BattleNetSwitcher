@@ -1,4 +1,3 @@
-#nullable enable
 using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -9,20 +8,10 @@ using BattleNetSwitcher.Interop;
 
 namespace BattleNetSwitcher.Core
 {
-    /// <summary>
-    /// 通过 WASAPI 会话枚举，将匹配进程名的音频会话静音 / 取消静音。
-    /// 因为音频会话通常在应用首次提交音频后才注册，这里做多次重试。
-    /// </summary>
     [SupportedOSPlatform("windows")]
     internal static class AudioSessionController
     {
-        /// <summary>
-        /// 异步多次尝试静音 / 取消静音，覆盖音频会话延迟注册的问题。
-        /// </summary>
-        /// <param name="processName">目标进程名（不含 .exe）</param>
-        /// <param name="mute">true=静音，false=取消静音</param>
-        /// <param name="attempts">重试次数</param>
-        /// <param name="intervalMs">重试间隔（毫秒）</param>
+        // WASAPI 会话可能在首次播放音频后才注册，按进程名重试。
         public static void MuteByNameAsync(string processName, bool mute,
                                            int attempts = 8, int intervalMs = 400)
         {

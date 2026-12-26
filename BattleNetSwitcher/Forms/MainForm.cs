@@ -1,4 +1,3 @@
-#nullable enable
 using System;
 using System.Diagnostics;
 using System.Drawing;
@@ -11,99 +10,110 @@ namespace BattleNetSwitcher.Forms
     [SupportedOSPlatform("windows")]
     internal sealed class MainForm : Form
     {
-        private readonly TabControl _tabs;
-        private readonly AccountPanel _accountPanel;
-        private readonly NetworkPanel _networkPanel;
-        private readonly SettingsPanel _settingsPanel;
-        private readonly TabPage _tabNetwork;
-
-        private readonly StatusStrip _status;
-        private readonly ToolStripStatusLabel _lblMode;
+        private readonly NetworkPanel _network = new();
+        private readonly Label _mode = new();
+        private readonly RadioButton[] _tabs;
 
         public MainForm()
         {
-            Text = "战网账号切换 & 一键拔线";
+            SuspendLayout();
+            Text = "BattleNetSwitcher";
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(680, 560);
-            MinimumSize = new Size(620, 520);
-            FormBorderStyle = FormBorderStyle.Sizable;
-            MaximizeBox = true;
-
+            AutoScaleDimensions = new SizeF(96, 96);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ClientSize = new Size(680, 520);
+            MinimumSize = new Size(600, 480);
             Icon = LoadAppIcon();
-            ShowIcon = true;
+            ForeColor = Ui.Ink;
+            BackColor = Color.White;
 
-            // ---- 三个 Tab ----
-            _tabs = new TabControl
+            var nav = new FlowLayoutPanel
             {
-                Dock = DockStyle.Fill,
-                Padding = new Point(14, 6)
+                Dock = DockStyle.Top, Height = 52, WrapContents = false, TabIndex = 0,
+                Padding = new Padding(12, 0, 0, 0)
             };
-
-            _accountPanel = new AccountPanel { Dock = DockStyle.Fill };
-            var tabAccount = new TabPage("账号切换") { UseVisualStyleBackColor = true };
-            tabAccount.Controls.Add(_accountPanel);
-
-            _networkPanel = new NetworkPanel { Dock = DockStyle.Fill };
-            _tabNetwork = new TabPage("一键拔线") { UseVisualStyleBackColor = true };
-            _tabNetwork.Controls.Add(_networkPanel);
-
-            _settingsPanel = new SettingsPanel { Dock = DockStyle.Fill };
-            _settingsPanel.Saved += OnSettingsSaved;
-            var tabSettings = new TabPage("设置") { UseVisualStyleBackColor = true };
-            tabSettings.Controls.Add(_settingsPanel);
-
-            _tabs.TabPages.Add(tabAccount);
-            _tabs.TabPages.Add(_tabNetwork);
-            _tabs.TabPages.Add(tabSettings);
-
-            // ---- 状态栏 ----
-            _status = new StatusStrip
-            {
-                Dock = DockStyle.Bottom,
-                SizingGrip = false,
-                BackColor = SystemColors.Control
-            };
-
-            bool hasRepo = !string.IsNullOrEmpty(AppInfo.RepositoryUrl);
-
-            var lblVersion = new ToolStripStatusLabel
-            {
-                Text = $"v{AppInfo.Version}",
-                IsLink = hasRepo,
-                LinkBehavior = LinkBehavior.HoverUnderline,
-                ToolTipText = hasRepo
-                    ? "点击查看 GitHub 发布页：" + AppInfo.ReleasesUrl
-                    : "未配置 RepositoryUrl",
-                ForeColor = SystemColors.GrayText
-            };
-            if (hasRepo)
-                lblVersion.Click += (_, _) => OpenReleasesPage();
-
-            var spacer = new ToolStripStatusLabel
-            {
-                Spring = true,
-                Text = string.Empty
-            };
-
-            _lblMode = new ToolStripStatusLabel
-            {
-                Text = "",
-                Spring = false
-            };
-
-            _status.Items.Add(lblVersion);
-            _status.Items.Add(spacer);
-            _status.Items.Add(_lblMode);
-
-            Controls.Add(_tabs);
-            Controls.Add(_status);
-
+            var pages = new Panel { Dock = DockStyle.Fill, BackColor = Ui.Canvas, TabIndex = 1 };
+            var settings = new SettingsPanel();
+            settings.Saved += OnSettingsSaved;
+            _tabs = [
+                AddTab("账号切换", new AccountPanel()),
+                AddTab("一键拔线", _network),
+                AddTab("设置", settings)
+            ];
+            _tabs[0].Checked = true;
+            Controls.Add(pages);
+            Controls.Add(nav);
+            Controls.Add(Footer());
             ApplyPulloutState();
+            ResumeLayout(performLayout: true);
+
+            RadioButton AddTab(string title, Control page)
+            {
+                page.Dock = DockStyle.Fill;
+                page.Visible = false;
+                pages.Controls.Add(page);
+                var tab = new RadioButton
+                {
+                    Appearance = Appearance.Button, FlatStyle = FlatStyle.Flat,
+                    Text = title, TextAlign = ContentAlignment.MiddleCenter,
+                    ForeColor = Ui.Muted, Cursor = Cursors.Hand, Margin = Padding.Empty,
+                    Size = new Size(title.Length * 16 + 28, nav.Height)
+                };
+                tab.FlatAppearance.BorderSize = 0;
+                tab.FlatAppearance.CheckedBackColor = Color.White;
+                tab.FlatAppearance.MouseOverBackColor = Ui.Canvas;
+                tab.FlatAppearance.MouseDownBackColor = Ui.Highlight;
+                tab.CheckedChanged += (_, _) =>
+                {
+                    page.Visible = tab.Checked;
+                    tab.ForeColor = tab.Checked ? Ui.Blue : Ui.Muted;
+                };
+                tab.Paint += (_, e) =>
+                {
+                    if (!tab.Checked) return;
+                    e.Graphics.Clear(tab.Focused && ShowFocusCues ? Ui.Canvas : Color.White);
+                    TextRenderer.DrawText(e.Graphics, title, tab.Font, tab.ClientRectangle, Ui.Blue,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    int inset = tab.LogicalToDeviceUnits(14);
+                    using var brush = new SolidBrush(Ui.Blue);
+                    e.Graphics.FillRectangle(brush, inset, tab.Height - 3, tab.Width - 2 * inset, 3);
+                };
+                nav.Controls.Add(tab);
+                return tab;
+            }
         }
 
-        // ------------------------------------------------------------
-        //  首次显示：若因 UAC 被拒而自动禁用了拔线，给一次提示
-        // ------------------------------------------------------------
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData != (Keys.Control | Keys.Tab) && keyData != (Keys.Control | Keys.Shift | Keys.Tab))
+                return base.ProcessCmdKey(ref msg, keyData);
+
+            int index = Array.FindIndex(_tabs, t => t.Checked);
+            int step = keyData.HasFlag(Keys.Shift) ? -1 : 1;
+            var next = _tabs[(index + step + _tabs.Length) % _tabs.Length];
+            next.Checked = true;
+            next.Focus();
+            return true;
+        }
+
+        private Panel Footer()
+        {
+            var footer = new Panel { Dock = DockStyle.Bottom, Height = 32, Padding = new Padding(18, 0, 18, 0), TabIndex = 2 };
+            var version = new LinkLabel
+            {
+                Dock = DockStyle.Left, TextAlign = ContentAlignment.MiddleLeft,
+                Text = $"v{AppInfo.Version}", LinkColor = Ui.Muted,
+                LinkBehavior = LinkBehavior.HoverUnderline, Enabled = AppInfo.ReleasesUrl.Length > 0,
+                AccessibleDescription = "查看 GitHub 发布页"
+            };
+            version.LinkClicked += (_, _) => OpenReleasesPage();
+            _mode.Dock = DockStyle.Fill;
+            _mode.TextAlign = ContentAlignment.MiddleRight;
+            footer.Controls.Add(_mode);
+            footer.Controls.Add(version);
+            return footer;
+        }
+
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
@@ -111,17 +121,12 @@ namespace BattleNetSwitcher.Forms
             if (Program.AutoDisabledPulloutDueToUacRefusal)
             {
                 MessageBox.Show(this,
-                    "您取消了管理员权限请求。\r\n\r\n" +
-                    "“一键拔线”功能已自动禁用，程序将以普通用户模式运行。\r\n" +
-                    "如需启用，请到【设置】页取消勾选，重启后再次授权即可。",
+                    "未获得管理员权限，已禁用一键拔线。可在设置中重新启用并重启程序。",
                     "已禁用一键拔线",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
 
-        // ------------------------------------------------------------
-        //  设置保存后：刷新“一键拔线”Tab 的可用性
-        // ------------------------------------------------------------
         private void OnSettingsSaved(object? sender, bool needRestart)
         {
             ApplyPulloutState();
@@ -129,7 +134,7 @@ namespace BattleNetSwitcher.Forms
             if (needRestart)
             {
                 var r = MessageBox.Show(this,
-                    "禁用“一键拔线”状态的变更需要重启程序才能生效。\r\n是否现在重启？",
+                    "一键拔线设置将在重启后生效。现在重启吗？",
                     "需要重启",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question);
 
@@ -141,35 +146,9 @@ namespace BattleNetSwitcher.Forms
         private void ApplyPulloutState()
         {
             bool disabled = AppSettings.Current.DisablePullout;
-
-            if (disabled)
-            {
-                _networkPanel.Enabled = false;
-                _tabNetwork.Text = "一键拔线（已禁用）";
-                _tabNetwork.ForeColor = SystemColors.GrayText;
-            }
-            else
-            {
-                _networkPanel.Enabled = true;
-                _tabNetwork.Text = "一键拔线";
-                _tabNetwork.ForeColor = SystemColors.ControlText;
-            }
-
-            if (disabled)
-            {
-                _lblMode.Text = "已禁用拔线";
-                _lblMode.ForeColor = SystemColors.GrayText;
-            }
-            else if (IsAdministrator())
-            {
-                _lblMode.Text = "管理员模式";
-                _lblMode.ForeColor = Color.FromArgb(0, 128, 64);
-            }
-            else
-            {
-                _lblMode.Text = "普通用户";
-                _lblMode.ForeColor = Color.FromArgb(180, 80, 0);
-            }
+            _network.Enabled = !disabled;
+            _mode.Text = disabled ? "一键拔线已禁用" : AccountSwitcher.IsProcessElevated() ? "管理员模式" : "普通用户";
+            _mode.ForeColor = Ui.Muted;
         }
 
         private void RestartSelf()
@@ -196,9 +175,6 @@ namespace BattleNetSwitcher.Forms
             }
         }
 
-        // ------------------------------------------------------------
-        //  工具
-        // ------------------------------------------------------------
         private void OpenReleasesPage()
         {
             string url = AppInfo.ReleasesUrl;
@@ -218,21 +194,6 @@ namespace BattleNetSwitcher.Forms
                     "无法打开浏览器：" + ex.Message + Environment.NewLine + url,
                     "打开链接失败",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        private static bool IsAdministrator()
-        {
-            try
-            {
-                using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
-                var principal = new System.Security.Principal.WindowsPrincipal(identity);
-                return principal.IsInRole(
-                    System.Security.Principal.WindowsBuiltInRole.Administrator);
-            }
-            catch
-            {
-                return false;
             }
         }
 
@@ -261,7 +222,7 @@ namespace BattleNetSwitcher.Forms
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            try { _networkPanel.CleanupRules(); }
+            try { _network.CleanupRules(); }
             catch { }
 
             base.OnFormClosed(e);

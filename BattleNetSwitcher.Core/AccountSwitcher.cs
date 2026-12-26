@@ -1,4 +1,3 @@
-#nullable enable
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -17,152 +16,57 @@ using Microsoft.Win32;
 
 namespace BattleNetSwitcher.Core
 {
-    // ============================================================
-    //  区域定义
-    // ============================================================
-    internal enum BattleNetRegion
-    {
-        CN, US, EU, KR, TW
-    }
-
-    internal sealed class RegionInfo
-    {
-        public BattleNetRegion Region { get; }
-        public string Code { get; }
-        public string DisplayName { get; }
-        public string DefaultLocale { get; }
-
-        public RegionInfo(BattleNetRegion region, string code,
-                          string displayName, string defaultLocale)
-        {
-            Region = region;
-            Code = code;
-            DisplayName = displayName;
-            DefaultLocale = defaultLocale;
-        }
-
-        public override string ToString() => DisplayName;
-
-        public static RegionInfo[] All { get; } = new[]
-        {
-            new RegionInfo(BattleNetRegion.CN, "CN", "国服 (CN)", "zhCN"),
-            new RegionInfo(BattleNetRegion.US, "US", "美服 (US)", "enUS"),
-            new RegionInfo(BattleNetRegion.EU, "EU", "欧服 (EU)", "enGB"),
-            new RegionInfo(BattleNetRegion.KR, "KR", "亚服 (KR)", "koKR"),
-            new RegionInfo(BattleNetRegion.TW, "TW", "台服 (TW)", "zhTW"),
-        };
-
-        public static RegionInfo? TryFromCode(string? code)
-        {
-            if (string.IsNullOrWhiteSpace(code)) return null;
-
-            foreach (var r in All)
-            {
-                if (string.Equals(r.Code, code, StringComparison.OrdinalIgnoreCase))
-                    return r;
-            }
-            return null;
-        }
-
-        public static RegionInfo FromCode(string? code)
-            => TryFromCode(code) ?? All[0];
-    }
-
-    // ============================================================
-    //  战网账号切换核心
-    // ============================================================
     [SupportedOSPlatform("windows")]
     internal static class AccountSwitcher
     {
-        // ------------------------------------------------------------
-        //  配置文件路径
-        // ------------------------------------------------------------
-        public static string ConfigPath => GetConfigPath();
-
-        public static string GetConfigPath()
+        public static string ConfigPath
         {
-            var custom = AppSettings.Current.BattleNetConfigPath;
-            if (!string.IsNullOrWhiteSpace(custom))
-                return custom;
-
-            return Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "Battle.net", "Battle.net.config");
+            get
+            {
+                var path = AppSettings.Current.BattleNetConfigPath;
+                return string.IsNullOrWhiteSpace(path)
+                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                                   "Battle.net", "Battle.net.config")
+                    : path;
+            }
         }
 
-        public static string DefaultConfigPath => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "Battle.net", "Battle.net.config");
-
-        // ------------------------------------------------------------
-        //  读取账号列表
-        // ------------------------------------------------------------
-        public static List<string> LoadAccounts()
+        private static JsonNode ReadClient()
         {
-            string configPath = GetConfigPath();
+            var path = ConfigPath;
+            if (!File.Exists(path))
+                throw new FileNotFoundException("未找到 Battle.net.config。请先登录战网，或在设置中指定配置文件。", path);
 
-            if (!File.Exists(configPath))
-                throw new FileNotFoundException(
-                    "未找到 Battle.net.config 文件，请确认战网已安装并登录过。" +
-                    "若使用便携版，请在“设置”里指定配置文件路径。", configPath);
-
-            string json = File.ReadAllText(configPath);
-            var config = JsonNode.Parse(json)
+            var config = JsonNode.Parse(File.ReadAllText(path))
                          ?? throw new InvalidDataException("配置文件解析失败。");
-
-            var clientNode = config["Client"]
-                             ?? throw new InvalidDataException("配置文件结构异常：缺少 Client 节点。");
-
-            string? savedNames = clientNode["SavedAccountNames"]?.GetValue<string>();
-            if (string.IsNullOrWhiteSpace(savedNames))
-                return new List<string>();
-
-            return savedNames
-                .Split(',', StringSplitOptions.RemoveEmptyEntries)
-                .Select(a => a.Trim())
-                .Where(a => a.Length > 0)
-                .ToList();
+            return config["Client"] ?? throw new InvalidDataException("战网配置缺少 Client 节点。");
         }
 
+        private static List<string> SavedEmails(JsonNode client) =>
+            client["SavedAccountNames"]?.GetValue<string>()
+                .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .ToList() ?? [];
+
+        public static List<string> LoadAccounts() => SavedEmails(ReadClient());
+
+        // 列表展示允许战网尚未配置。添加或切换时用 LoadAccounts 报告具体错误。
         public static (List<string> emails, string region) ReadConfigAccountsAndRegion()
         {
             try
             {
-                string configPath = GetConfigPath();
-                if (!File.Exists(configPath))
-                    return (new List<string>(), "CN");
-
-                var config = JsonNode.Parse(File.ReadAllText(configPath));
-                var clientNode = config?["Client"];
-                if (clientNode == null) return (new List<string>(), "CN");
-
-                string? savedNames = clientNode["SavedAccountNames"]?.GetValue<string>();
-                var emails = string.IsNullOrWhiteSpace(savedNames)
-                    ? new List<string>()
-                    : savedNames.Split(',', StringSplitOptions.RemoveEmptyEntries)
-                                .Select(a => a.Trim())
-                                .Where(a => a.Length > 0)
-                                .ToList();
-
-                string? region = clientNode["LoginSettings"]?["SelectedRegion"]?.GetValue<string>();
-                if (string.IsNullOrWhiteSpace(region)) region = "CN";
-
-                return (emails, region.ToUpperInvariant());
+                var client = ReadClient();
+                var region = client["LoginSettings"]?["SelectedRegion"]?.GetValue<string>();
+                return (SavedEmails(client), string.IsNullOrWhiteSpace(region) ? "CN" : region.ToUpperInvariant());
             }
-            catch
-            {
-                return (new List<string>(), "CN");
-            }
+            catch { return ([], "CN"); }
         }
 
-        // ============================================================
-        //  本地状态快照
-        // ============================================================
-        /// <summary>
-        /// 保存当前战网客户端的本地状态为 (email, region) 的快照。
-        /// 若 AppSettings.CloseBattleNetBeforeSave == true，会先优雅关闭战网。
-        /// 切换流程内部已经关过战网，可传 closeBattleNet:false 跳过重复关闭。
-        /// </summary>
+        public static AccountEntry? CurrentAccount()
+        {
+            var (emails, region) = ReadConfigAccountsAndRegion();
+            return emails.Count == 0 ? null : new AccountEntry { Email = emails[0], Region = region };
+        }
+
         public static SnapshotInfo SaveSnapshot(
             string email,
             string region,
@@ -179,7 +83,7 @@ namespace BattleNetSwitcher.Core
                 CloseBattleNet(L);
             }
 
-            string configPath = GetConfigPath();
+            string configPath = ConfigPath;
             if (!File.Exists(configPath))
                 throw new FileNotFoundException(
                     "未找到 Battle.net.config 文件，无法保存快照。" +
@@ -195,7 +99,7 @@ namespace BattleNetSwitcher.Core
         /// 恢复指定 (email, region) 的快照（不启动战网）。失败不抛异常，只返回 false。
         /// </summary>
         public static bool TryRestoreSnapshot(
-            string email, string region, Action<string>? log = null)
+            string email, string region, Action<string>? log = null, Action<string>? onFailure = null)
         {
             void L(string m) => log?.Invoke(m);
 
@@ -205,7 +109,7 @@ namespace BattleNetSwitcher.Core
             {
                 if (!SnapshotManager.Exists(email, region))
                 {
-                    L($"未找到 {email} [{region}] 的本地快照，跳过恢复（将回退到常规切换流程）。");
+                    L($"{email} [{region}] 暂无快照。");
                     return false;
                 }
 
@@ -215,101 +119,55 @@ namespace BattleNetSwitcher.Core
             }
             catch (Exception ex)
             {
-                L($"恢复快照失败（继续常规流程）：{ex.Message}");
+                (onFailure ?? log)?.Invoke($"恢复快照失败：{ex.Message}");
                 return false;
             }
         }
 
-        // ============================================================
-        //  切换账号
-        //
-        //  执行顺序：
-        //    1. 优雅关闭战网（让客户端把最新凭证/配置写盘）
-        //    2. 读 (currentEmail, currentRegion)：
-        //       若与目标 (email, region) 不完全相同 → 自动更新 current 的快照
-        //    3. 恢复目标 (email, region) 的快照（若存在）
-        //    4. 重写 Battle.net.config（SavedAccountNames / SelectedRegion）
-        //    5. 以 --setregion 启动战网
-        // ============================================================
-        public static string SwitchAccount(string targetEmail,
-                                           BattleNetRegion region = BattleNetRegion.CN,
-                                           bool restart = true,
-                                           Action<string>? log = null)
+        // 配置切换成功后，非致命问题（如无法自动重启）交给调用方在状态行显示。
+        public static string? SwitchAccount(string targetEmail, RegionInfo region, bool restart = true)
         {
-            var sb = new StringBuilder();
-            void L(string m)
-            {
-                if (log != null) log(m);
-                else sb.AppendLine(m);
-            }
+            string? warning = null;
+            void Warn(string message) => warning = message;
 
             if (string.IsNullOrWhiteSpace(targetEmail))
                 throw new ArgumentException("目标邮箱不能为空。", nameof(targetEmail));
 
-            string configPath = GetConfigPath();
+            string configPath = ConfigPath;
             if (!File.Exists(configPath))
                 throw new FileNotFoundException(
                     "未找到 Battle.net.config 文件。" +
                     "若使用便携版，请在“设置”里指定配置文件路径。", configPath);
 
-            var regionInfo = RegionInfo.FromCode(region.ToString());
-
             var accounts = LoadAccounts();
             if (accounts.Count == 0)
                 throw new InvalidOperationException(
-                    "配置中没有保存任何账号。请先在战网客户端中登录一次该账号（勾选“记住密码”）。");
+                    "配置中没有保存任何账号。请在战网登录并勾选“记住密码”。");
 
-            if (!accounts.Any(a => a.Equals(targetEmail, StringComparison.OrdinalIgnoreCase)))
+            if (!accounts.Contains(targetEmail, StringComparer.OrdinalIgnoreCase))
                 throw new InvalidOperationException(
-                    $"账号 {targetEmail} 不在已保存列表中。" +
-                    "请先在战网客户端中登录一次该账号（勾选“记住密码”）。");
+                    $"战网未保存 {targetEmail}。请登录并勾选“记住密码”。");
 
-            // ============ 1. 关闭战网 ============
-            CloseBattleNet(L);
+            CloseBattleNet(_ => { });
 
-            // ============ 2. 决定是否需要为"源账号"更新快照 ============
-            string? currentEmail = null;
-            string currentRegion = regionInfo.Code;
-            try
-            {
-                var (saved, sel) = ReadConfigAccountsAndRegion();
-                if (saved.Count > 0) currentEmail = saved[0];
-                if (!string.IsNullOrWhiteSpace(sel)) currentRegion = sel.ToUpperInvariant();
-            }
-            catch { }
-
-            bool sameTarget = !string.IsNullOrEmpty(currentEmail) &&
-                              currentEmail.Equals(targetEmail, StringComparison.OrdinalIgnoreCase) &&
-                              currentRegion.Equals(regionInfo.Code, StringComparison.OrdinalIgnoreCase);
-
-            if (AppSettings.Current.UseSnapshotOnSwitch)
-            {
-                if (!string.IsNullOrEmpty(currentEmail) && !sameTarget)
-                {
-                    L($"检测到切换前登录的账号 {currentEmail} [{currentRegion}]，" +
-                      "正在自动更新其快照…");
-                    try
-                    {
-                        // 战网已关，跳过内部再次关闭
-                        SaveSnapshot(currentEmail, currentRegion, L, closeBattleNet: false);
-                        L($"已更新 {currentEmail} [{currentRegion}] 的快照（保存下线前最新状态）。");
-                    }
-                    catch (Exception ex)
-                    {
-                        L($"自动更新当前账号快照失败（不影响切换）：{ex.Message}");
-                    }
-                }
-                else if (sameTarget)
-                {
-                    L($"当前登录账号与目标一致（{currentEmail} [{currentRegion}]），无需更新快照。");
-                }
-            }
-
-            // ============ 3. 恢复目标快照 ============
+            // 退出时客户端可能更新配置，必须在关闭后重新读取。
+            var current = CurrentAccount();
+            bool sameTarget = current?.Matches(targetEmail, region.Code) == true;
             bool snapshotRestored = false;
             if (AppSettings.Current.UseSnapshotOnSwitch && !sameTarget)
             {
-                snapshotRestored = TryRestoreSnapshot(targetEmail, regionInfo.Code, L);
+                if (current != null)
+                {
+                    try
+                    {
+                        SaveSnapshot(current.Email, current.Region, closeBattleNet: false);
+                    }
+                    catch (Exception ex)
+                    {
+                        Warn($"当前快照未更新：{ex.Message}");
+                    }
+                }
+                snapshotRestored = TryRestoreSnapshot(targetEmail, region.Code, onFailure: Warn);
             }
 
             // 快照恢复会覆盖 Battle.net.config，需要重新读一次
@@ -322,20 +180,18 @@ namespace BattleNetSwitcher.Core
                 }
                 catch { }
 
-                if (!accounts.Any(a => a.Equals(targetEmail, StringComparison.OrdinalIgnoreCase)))
+                if (!accounts.Contains(targetEmail, StringComparer.OrdinalIgnoreCase))
                     accounts.Insert(0, targetEmail);
             }
 
-            // ============ 4. 重写 Battle.net.config ============
             string backupPath = configPath + ".backup";
             try
             {
                 File.Copy(configPath, backupPath, overwrite: true);
-                L($"已备份原配置到: {backupPath}");
             }
             catch (Exception ex)
             {
-                L($"备份失败（继续执行）: {ex.Message}");
+                Warn($"配置备份失败：{ex.Message}");
             }
 
             var config = JsonNode.Parse(File.ReadAllText(configPath))
@@ -344,143 +200,48 @@ namespace BattleNetSwitcher.Core
             var clientNode = config["Client"]
                              ?? throw new InvalidDataException("配置文件结构异常：缺少 Client 节点。");
 
-            bool namesChanged = accounts.Count == 0 ||
-                                !accounts[0].Equals(targetEmail, StringComparison.OrdinalIgnoreCase);
-
-            if (namesChanged)
+            if (!accounts[0].Equals(targetEmail, StringComparison.OrdinalIgnoreCase))
             {
                 accounts.RemoveAll(a => a.Equals(targetEmail, StringComparison.OrdinalIgnoreCase));
                 accounts.Insert(0, targetEmail);
                 clientNode["SavedAccountNames"] = string.Join(",", accounts);
-                L("已把目标账号置顶到 SavedAccountNames。");
-            }
-            else
-            {
-                L("目标账号已在 SavedAccountNames 首位，保持不变（避免打断已有会话）。");
             }
 
-            TrySetConfigRegion(config, regionInfo, L);
+            TrySetConfigRegion(clientNode, region, Warn);
 
-            var options = new JsonSerializerOptions { WriteIndented = true };
-            File.WriteAllText(configPath, config.ToJsonString(options), new UTF8Encoding(false));
-            L($"已将账号 {targetEmail} 设置为 [{regionInfo.DisplayName}] 的默认登录账号。");
+            File.WriteAllText(configPath, config.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
 
             try
             {
-                AccountBook.Add(targetEmail, regionInfo.Code);
+                AccountBook.Add(targetEmail, region.Code);
             }
             catch (Exception ex)
             {
-                L($"写账号本失败（不影响切换）: {ex.Message}");
+                Warn($"账号记录未保存：{ex.Message}");
             }
 
-            // ============ 5. 重启战网 ============
             if (restart)
             {
-                string? exe = GetBattleNetPath();
-                if (exe != null && File.Exists(exe))
-                {
-                    StartBattleNet(exe, regionInfo, L);
-                }
-                else
-                {
-                    L("未能找到战网可执行文件。若使用便携版，请在“设置”里指定路径；" +
-                      "也可手动打开战网客户端以应用切换。");
-                }
+                try { LaunchForRegion(region, Warn); }
+                catch (Exception ex) { Warn($"请手动启动战网。{ex.Message}"); }
             }
-
-            // ---- 收尾说明 ----
-            if (sameTarget)
-            {
-                L("当前账号与目标一致，已跳过快照操作。");
-            }
-            else if (snapshotRestored)
-            {
-                L("已从本地快照恢复登录状态，理论上客户端会直接向服务端续期，无需浏览器验证。");
-                L("若仍被要求重新登录：说明该快照的令牌已被服务端作废，" +
-                  "请在客户端里重新登录一次并刷新快照。");
-            }
-            else
-            {
-                L("未找到该账号在该区服的快照，走常规流程。");
-                L("切换完成后，可在客户端里登录一次并点“更新当前快照”保存一份。");
-            }
-
-            return sb.ToString();
+            return warning;
         }
 
-        /// <summary>
-        /// 直接以指定区服启动战网客户端（不改动默认登录账号）。
-        /// </summary>
-        public static string LaunchForRegion(BattleNetRegion region, Action<string>? log = null)
+        public static void LaunchForRegion(RegionInfo region, Action<string>? warn = null)
         {
-            var sb = new StringBuilder();
-            void L(string m)
-            {
-                if (log != null) log(m);
-                else sb.AppendLine(m);
-            }
-
-            var regionInfo = RegionInfo.FromCode(region.ToString());
-            L($"正在以 [{regionInfo.DisplayName}] 启动战网客户端（不改变当前默认登录账号）。");
-
-            string? exe = GetBattleNetPath();
+            var exe = GetBattleNetPath();
             if (exe == null || !File.Exists(exe))
-            {
-                L("未能找到战网可执行文件。若使用便携版，请在【设置】里指定战网程序路径。");
-                throw new FileNotFoundException(
-                    "未能找到战网可执行文件。若使用便携版，请在【设置】里指定战网程序路径。",
-                    exe ?? "Battle.net.exe");
-            }
+                throw new FileNotFoundException("未找到战网程序，请在设置中指定路径。", exe ?? "Battle.net.exe");
 
-            string args = $"--setregion={regionInfo.Code} --setlanguage={regionInfo.DefaultLocale}";
-            string workDir = Path.GetDirectoryName(exe) ?? "";
-
-            try
-            {
-                // 关键：即便本进程被 UAC 提权，也通过复制 explorer 的 token
-                // 让 Battle.net.exe 以普通用户权限运行。
-                StartAsNormalUser(exe, args, workDir, L);
-                L($"已以 [{regionInfo.DisplayName}] 启动战网客户端（普通用户权限）。");
-                L($"  路径: {exe}");
-                L($"  参数: {args}");
-                L("请在客户端里登录该区服的账号（记得勾选“记住密码”）。");
-            }
-            catch (Exception ex)
-            {
-                L($"启动战网失败: {ex.Message}");
-                throw;
-            }
-
-            return sb.ToString();
+            string args = $"--setregion={region.Code} --setlanguage={region.DefaultLocale}";
+            StartAsNormalUser(exe, args, Path.GetDirectoryName(exe) ?? "", warn);
         }
 
-        private static void StartBattleNet(string exePath, RegionInfo region, Action<string> log)
+        private static void TrySetConfigRegion(JsonNode clientNode, RegionInfo region, Action<string> log)
         {
             try
             {
-                string args = $"--setregion={region.Code} --setlanguage={region.DefaultLocale}";
-                string workDir = Path.GetDirectoryName(exePath) ?? "";
-
-                StartAsNormalUser(exePath, args, workDir, log);
-
-                log($"已以 [{region.DisplayName}] 重新启动战网客户端（普通用户权限）。");
-                log($"  路径: {exePath}");
-                log($"  参数: {args}");
-            }
-            catch (Exception ex)
-            {
-                log($"启动战网失败: {ex.Message}");
-            }
-        }
-
-        private static void TrySetConfigRegion(JsonNode config, RegionInfo region, Action<string> log)
-        {
-            try
-            {
-                var clientNode = config["Client"];
-                if (clientNode == null) return;
-
                 var loginSettings = clientNode["LoginSettings"] as JsonObject;
                 if (loginSettings == null)
                 {
@@ -488,16 +249,14 @@ namespace BattleNetSwitcher.Core
                     clientNode["LoginSettings"] = loginSettings;
                 }
 
-                loginSettings["AllowedRegions"] = "CN;US;EU;KR;TW";
+                loginSettings["AllowedRegions"] = string.Join(";", RegionInfo.All.Select(r => r.Code));
                 loginSettings["AllowedLocales"] =
                     "zhCN;deDE;enGB;enUS;esMX;esES;frFR;itIT;plPL;ptBR;ruRU;koKR;zhTW";
                 loginSettings["SelectedRegion"] = region.Code;
-
-                log($"已写入区域配置: {region.Code}");
             }
             catch (Exception ex)
             {
-                log($"写入区域配置失败（不影响账号切换）: {ex.Message}");
+                log($"区服未更新：{ex.Message}");
             }
         }
 
@@ -609,9 +368,6 @@ namespace BattleNetSwitcher.Core
             Thread.Sleep(500);
         }
 
-        // ------------------------------------------------------------
-        //  查找战网可执行文件
-        // ------------------------------------------------------------
         public static string? GetBattleNetPath()
         {
             var custom = AppSettings.Current.BattleNetExePath;
@@ -663,15 +419,6 @@ namespace BattleNetSwitcher.Core
             return null;
         }
 
-        // ============================================================
-        //  普通权限启动（Copy Explorer Token 方案）
-        //
-        //  背景：switcher 因“拔线”等操作需要管理员权限，但子进程
-        //  默认继承管理员令牌，会让 Battle.net 也以管理员运行。
-        //  Windows 没有“降权启动”的现成 API，这里复制同会话
-        //  explorer.exe 的 Primary Token（它本身是普通用户令牌），
-        //  再调用 CreateProcessWithTokenW 创建子进程即可。
-        // ============================================================
         #region 普通权限启动
 
         private const uint PROCESS_QUERY_INFORMATION = 0x0400;
@@ -757,15 +504,9 @@ namespace BattleNetSwitcher.Core
             catch { return false; }
         }
 
-        /// <summary>
-        /// 以普通用户权限启动指定程序（不创建任何临时文件）。
-        /// - 若本进程未提权，直接 Process.Start；
-        /// - 若已提权，复制同会话 explorer.exe 的 Primary Token 并
-        ///   CreateProcessWithTokenW 创建子进程。
-        /// 失败时会尝试回退到直接启动（会继承管理员权限）；回退也失败则抛异常。
-        /// </summary>
+        // 优先用当前桌面用户启动战网，失败时直接启动会继承本进程权限。
         private static void StartAsNormalUser(
-            string exePath, string arguments, string workingDir, Action<string> log)
+            string exePath, string arguments, string workingDir, Action<string>? warn)
         {
             if (string.IsNullOrWhiteSpace(exePath))
                 throw new ArgumentException("可执行文件路径不能为空。", nameof(exePath));
@@ -780,7 +521,6 @@ namespace BattleNetSwitcher.Core
                     UseShellExecute = true,
                     WorkingDirectory = workingDir
                 });
-                log($"[权限] 当前进程未提权，直接启动。");
                 return;
             }
 
@@ -854,8 +594,6 @@ namespace BattleNetSwitcher.Core
                         throw new Win32Exception(
                             Marshal.GetLastWin32Error(), "CreateProcessWithTokenW 失败");
                     }
-
-                    log($"[权限] 已复制 explorer(pid={explorerPid}) 的令牌，以普通用户权限启动。");
                 }
                 finally
                 {
@@ -868,10 +606,8 @@ namespace BattleNetSwitcher.Core
             }
             catch (Exception ex)
             {
-                log($"[权限] 降权启动失败，回退到直接启动（会继承管理员权限）：{ex.Message}");
+                warn?.Invoke($"战网将以管理员权限启动：{ex.Message}");
 
-                // 回退：直接启动。如果这步也失败，异常会自然往上抛，
-                // 调用方 LaunchForRegion 的 catch 会提示“启动战网失败”。
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = exePath,

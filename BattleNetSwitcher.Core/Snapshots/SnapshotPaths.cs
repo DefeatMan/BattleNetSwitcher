@@ -1,14 +1,8 @@
-#nullable enable
 using System;
 using System.IO;
 
 namespace BattleNetSwitcher.Core.Snapshots
 {
-    /// <summary>
-    /// 快照相关路径计算。
-    /// 目录命名：&lt;邮箱安全化&gt;__&lt;REGION&gt;
-    /// 例：user_example.com__CN / user_example.com__US
-    /// </summary>
     internal static class SnapshotPaths
     {
         public const string DefaultRootFolderName = "Snapshots";
@@ -23,7 +17,7 @@ namespace BattleNetSwitcher.Core.Snapshots
                 if (!string.IsNullOrWhiteSpace(custom))
                     return custom;
 
-                return Path.Combine(AppSettings.StorageDir, DefaultRootFolderName);
+                return Path.Combine(AppFiles.Root, DefaultRootFolderName);
             }
         }
 
@@ -34,26 +28,12 @@ namespace BattleNetSwitcher.Core.Snapshots
             return region.Trim().ToUpperInvariant();
         }
 
-        /// <summary>某个 (邮箱, 区服) 对应的正式快照目录。</summary>
         public static string ForEmail(string email, string region)
-        {
-            string leaf = SafeName.FromEmail(email)
-                          + RegionSeparator
-                          + NormalizeRegion(region);
-            return Path.Combine(RootDir, leaf);
-        }
+            => Path.Combine(RootDir, EmailPrefix(email) + NormalizeRegion(region));
 
-        /// <summary>某个 (邮箱, 区服) 对应的临时目录（保存过程中使用）。</summary>
         public static string TempForEmail(string email, string region)
-        {
-            string leaf = SafeName.FromEmail(email)
-                          + RegionSeparator
-                          + NormalizeRegion(region)
-                          + ".tmp";
-            return Path.Combine(RootDir, leaf);
-        }
+            => ForEmail(email, region) + ".tmp";
 
-        /// <summary>某个邮箱在快照目录下的文件名前缀（用于枚举该邮箱的所有区服）。</summary>
         public static string EmailPrefix(string email)
             => SafeName.FromEmail(email) + RegionSeparator;
 

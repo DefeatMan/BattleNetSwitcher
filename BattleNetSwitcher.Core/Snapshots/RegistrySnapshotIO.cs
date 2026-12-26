@@ -1,4 +1,3 @@
-#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -7,16 +6,9 @@ using Microsoft.Win32;
 
 namespace BattleNetSwitcher.Core.Snapshots
 {
-    /// <summary>
-    /// 注册表快照的递归导出与恢复。
-    /// 保护规则：导出/恢复过程中跳过 protectedSubKeyNames 中列出的子键名，
-    /// 防止误触 EncryptionKey / CacheDatabase 等安装级密钥。
-    /// </summary>
+    // 导出和恢复时跳过受保护的安装级子键。
     internal static class RegistrySnapshotIO
     {
-        // ------------------------------------------------------------
-        //  导出
-        // ------------------------------------------------------------
         /// <summary>把 source 键（含递归子键）导出为快照。name 为该键的简单名。</summary>
         public static RegistryKeySnapshot Export(
             RegistryKey source,
@@ -25,7 +17,6 @@ namespace BattleNetSwitcher.Core.Snapshots
         {
             var snap = new RegistryKeySnapshot { Name = name };
 
-            // 值
             foreach (var valueName in source.GetValueNames())
             {
                 try
@@ -37,7 +28,6 @@ namespace BattleNetSwitcher.Core.Snapshots
                 catch { /* 单个值失败不影响其它值 */ }
             }
 
-            // 子键（递归）
             foreach (var subName in source.GetSubKeyNames())
             {
                 if (protectedSubKeyNames.Contains(subName)) continue;
@@ -55,9 +45,6 @@ namespace BattleNetSwitcher.Core.Snapshots
             return snap;
         }
 
-        // ------------------------------------------------------------
-        //  恢复
-        // ------------------------------------------------------------
         /// <summary>
         /// 把快照写回 target 键。
         /// 会先清空 target 下所有非保护子键及其值，然后按快照重建。
@@ -67,7 +54,6 @@ namespace BattleNetSwitcher.Core.Snapshots
             RegistryKeySnapshot snap,
             HashSet<string> protectedSubKeyNames)
         {
-            // 1. 删除现有子键（跳过受保护名）
             foreach (var subName in target.GetSubKeyNames().ToArray())
             {
                 if (protectedSubKeyNames.Contains(subName)) continue;
@@ -75,14 +61,12 @@ namespace BattleNetSwitcher.Core.Snapshots
                 catch { }
             }
 
-            // 2. 清空根键的值
             foreach (var v in target.GetValueNames().ToArray())
             {
                 try { target.DeleteValue(v, throwOnMissingValue: false); }
                 catch { }
             }
 
-            // 3. 写入值
             foreach (var v in snap.Values)
             {
                 try
@@ -92,7 +76,6 @@ namespace BattleNetSwitcher.Core.Snapshots
                 catch { }
             }
 
-            // 4. 递归写入子键
             foreach (var sub in snap.SubKeys)
             {
                 if (protectedSubKeyNames.Contains(sub.Name)) continue;
@@ -105,9 +88,6 @@ namespace BattleNetSwitcher.Core.Snapshots
             }
         }
 
-        // ------------------------------------------------------------
-        //  值类型序列化
-        // ------------------------------------------------------------
         private static RegistryValueSnapshot SerializeValue(
             string name, RegistryValueKind kind, object? value)
         {
@@ -157,10 +137,7 @@ namespace BattleNetSwitcher.Core.Snapshots
             return snap;
         }
 
-        /// <summary>
-        /// 反序列化为 RegistryKey.SetValue 可接受的非 null 值。
-        /// 所有分支都有兜底，保证不会返回 null。
-        /// </summary>
+        // RegistryKey.SetValue 不接受 null。
         private static object DeserializeValue(RegistryValueSnapshot snap)
         {
             switch (snap.Kind)

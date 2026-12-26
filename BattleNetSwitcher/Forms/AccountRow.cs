@@ -1,131 +1,93 @@
-#nullable enable
 using System;
 using System.Drawing;
-using System.Runtime.Versioning;
+using System.Globalization;
 using System.Windows.Forms;
 
 namespace BattleNetSwitcher.Forms
 {
-    /// <summary>
-    /// 账号列表中的一行：[邮箱] [● 当前] [切换按钮] [× 移除]
-    /// 双击整行也可触发切换。
-    /// </summary>
-    [SupportedOSPlatform("windows")]
     internal sealed class AccountRow : UserControl
     {
-        private readonly string _email;
-        private readonly Label _lblEmail;
-        private readonly Label _lblCurrent;
-        private readonly Button _btnSwitch;
-        private readonly Button _btnRemove;
-
         public event EventHandler<string>? SwitchRequested;
         public event EventHandler<string>? RemoveRequested;
 
-        public string Email => _email;
-
-        public AccountRow(string email, bool isCurrent)
+        public AccountRow(string email, bool isCurrent, int index)
         {
-            _email = email;
-
-            Height = 48;
-            Width = 400;
-            MinimumSize = new Size(240, 48);
-            Margin = new Padding(0);
-            Padding = new Padding(0);
-            BackColor = isCurrent ? Color.FromArgb(232, 244, 255) : Color.White;
+            DoubleBuffered = true;
+            BackColor = Ui.Canvas;
+            AccessibleName = isCurrent ? $"{email}，当前账号" : email;
+            Height = 68;
+            Margin = new Padding(0, 0, 0, 8);
             Cursor = Cursors.Hand;
 
-            // [邮箱 100%] [● 当前 64px] [切换 84px] [× 36px]
-            var table = new TableLayoutPanel
+            var name = new Label
             {
-                Dock = DockStyle.Fill,
-                ColumnCount = 4,
-                RowCount = 1,
-                BackColor = Color.Transparent,
-                Margin = new Padding(0),
-                Padding = new Padding(12, 6, 8, 6)
+                Text = email, AutoEllipsis = true, UseMnemonic = false,
+                TextAlign = ContentAlignment.MiddleLeft, BackColor = Color.Transparent
             };
-            table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 64f));
-            table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84f));
-            table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 36f));
-            table.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-
-            _lblEmail = new Label
+            var current = new Label
             {
-                Text = email,
-                Dock = DockStyle.Fill,
-                TextAlign = ContentAlignment.MiddleLeft,
-                AutoEllipsis = true,
-                Margin = new Padding(0, 0, 6, 0),
-                Cursor = Cursors.Hand,
-                BackColor = Color.Transparent
+                Text = "● 当前", ForeColor = Ui.Green, BackColor = Color.Transparent,
+                TextAlign = ContentAlignment.MiddleCenter, Visible = isCurrent
             };
-
-            _lblCurrent = new Label
+            void Switch(object? sender, EventArgs e) => SwitchRequested?.Invoke(this, email);
+            var change = Ui.Action("切换", 76, Switch);
+            change.AccessibleName = $"切换至 {email}";
+            change.BackColor = isCurrent ? Ui.Highlight : Color.White;
+            var remove = new Button
             {
-                Text = "● 当前",
-                Dock = DockStyle.Fill,
-                TextAlign = ContentAlignment.MiddleCenter,
-                ForeColor = Color.FromArgb(0, 128, 64),
-                Margin = new Padding(0),
-                Visible = isCurrent,
-                Cursor = Cursors.Hand,
-                BackColor = Color.Transparent
+                Text = "×", AccessibleName = $"移除 {email}", FlatStyle = FlatStyle.Flat,
+                BackColor = Color.Transparent, ForeColor = Ui.Muted
+            };
+            remove.FlatAppearance.BorderSize = 0;
+            remove.FlatAppearance.MouseOverBackColor = Color.MistyRose;
+            remove.Click += (_, _) =>
+            {
+                var result = MessageBox.Show(this,
+                    $"从本区服移除 {email}？\r\n将删除该邮箱在所有区服的本地快照，不影响战网账号。",
+                    "确认移除", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (result == DialogResult.Yes) RemoveRequested?.Invoke(this, email);
             };
 
-            _btnSwitch = new Button
+            Layout += (_, _) =>
             {
-                Text = "切换",
-                Dock = DockStyle.Fill,
-                Margin = new Padding(6, 4, 4, 4),
-                UseVisualStyleBackColor = true
-            };
-            _btnSwitch.Click += (_, _) => SwitchRequested?.Invoke(this, _email);
+                int size = LogicalToDeviceUnits(34);
+                int top = (Height - size) / 2;
+                remove.SetBounds(Width - size - LogicalToDeviceUnits(6), top, size, size);
+                change.SetBounds(remove.Left - LogicalToDeviceUnits(76), top, LogicalToDeviceUnits(72), size);
 
-            _btnRemove = new Button
-            {
-                Text = "×",
-                Dock = DockStyle.Fill,
-                Margin = new Padding(2, 4, 0, 4),
-                UseVisualStyleBackColor = true
-            };
-            _btnRemove.Click += (_, _) =>
-            {
-                var r = MessageBox.Show(
-                    $"确定要从本区服移除账号 {email} 吗？\r\n" +
-                    "（仅移除本地记录，不会影响战网账号本身；快照也将一并删除）",
-                    "确认移除",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-
-                if (r == DialogResult.Yes)
-                    RemoveRequested?.Invoke(this, _email);
+                int left = LogicalToDeviceUnits(64);
+                int badge = isCurrent ? LogicalToDeviceUnits(66) : 0;
+                int available = change.Left - left - badge - LogicalToDeviceUnits(8);
+                int line = Math.Min(size, Font.Height + LogicalToDeviceUnits(4));
+                name.SetBounds(left, (Height - line) / 2, Math.Min(name.PreferredWidth, Math.Max(0, available)), line);
+                current.SetBounds(name.Right, top, badge, size);
             };
 
-            table.Controls.Add(_lblEmail, 0, 0);
-            table.Controls.Add(_lblCurrent, 1, 0);
-            table.Controls.Add(_btnSwitch, 2, 0);
-            table.Controls.Add(_btnRemove, 3, 0);
-
-            Controls.Add(table);
-
-            // 双击整行触发切换
-            DoubleClick += (_, _) => SwitchRequested?.Invoke(this, _email);
-            table.DoubleClick += (_, _) => SwitchRequested?.Invoke(this, _email);
-            _lblEmail.DoubleClick += (_, _) => SwitchRequested?.Invoke(this, _email);
-            _lblCurrent.DoubleClick += (_, _) => SwitchRequested?.Invoke(this, _email);
-
-            if (!isCurrent)
+            var initial = StringInfo.GetNextTextElement(email).ToUpperInvariant();
+            var (tint, ink) = AvatarColors(index);
+            Paint += (_, e) =>
             {
-                void enter(object? s, EventArgs e) => BackColor = Color.FromArgb(245, 248, 252);
-                void leave(object? s, EventArgs e) => BackColor = Color.White;
+                Ui.RoundedBox(e.Graphics, ClientRectangle, LogicalToDeviceUnits(10),
+                    isCurrent ? Ui.Highlight : Color.White, isCurrent ? Color.FromArgb(156, 194, 252) : Ui.Line);
 
-                MouseEnter += enter; MouseLeave += leave;
-                table.MouseEnter += enter; table.MouseLeave += leave;
-                _lblEmail.MouseEnter += enter; _lblEmail.MouseLeave += leave;
-                _lblCurrent.MouseEnter += enter; _lblCurrent.MouseLeave += leave;
-            }
+                int side = LogicalToDeviceUnits(36);
+                var circle = new Rectangle(LogicalToDeviceUnits(16), (Height - side) / 2, side, side);
+                using var brush = new SolidBrush(tint);
+                e.Graphics.FillEllipse(brush, circle);
+                TextRenderer.DrawText(e.Graphics, initial, Font, circle, ink,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            };
+            DoubleClick += Switch;
+            name.DoubleClick += Switch;
+            current.DoubleClick += Switch;
+            Controls.AddRange([name, current, change, remove]);
         }
+
+        private static (Color Tint, Color Ink) AvatarColors(int index) => (index % 3) switch
+        {
+            0 => (Color.FromArgb(207, 229, 255), Ui.Blue),
+            1 => (Color.FromArgb(238, 233, 255), Color.FromArgb(98, 56, 192)),
+            _ => (Color.FromArgb(255, 236, 215), Ui.Warning)
+        };
     }
 }

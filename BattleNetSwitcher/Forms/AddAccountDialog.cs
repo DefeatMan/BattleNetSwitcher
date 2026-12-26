@@ -1,10 +1,7 @@
-#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.IO;
 using System.Linq;
-using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -12,455 +9,204 @@ using BattleNetSwitcher.Core;
 
 namespace BattleNetSwitcher.Forms
 {
-    /// <summary>
-    /// 添加账号到某个区服。
-    ///
-    /// 两种用法：
-    ///   1. 邮箱填好 → 直接添加（要求该邮箱已在 Battle.net.config 的 SavedAccountNames 里）
-    ///   2. 邮箱留空 → 点“启动战网并等待登录”，本窗口会以指定区服打开战网，
-    ///      用户在客户端里登录新号，登录完成后自动检测到并回填邮箱，
-    ///      点“确定”写入本地账号本。
-    ///
-    /// 说明：战网不对外提供“登录完成”事件，所以这里的检测是
-    /// **轮询 Battle.net.config 的 SavedAccountNames，看是否出现了新的邮箱**
-    /// （前提是用户在客户端里勾了“记住密码”）。
-    ///
-    /// 本窗口以非模态方式显示，否则用户去客户端登录时轮询逻辑无法与登录操作并存。
-    /// </summary>
-    [SupportedOSPlatform("windows")]
     internal sealed class AddAccountDialog : Form
     {
-        private TextBox _txtEmail = null!;
-        private ComboBox _cmbRegion = null!;
-        private Button _btnLaunch = null!;
-        private Button _btnRescan = null!;
-        private Button _btnOk = null!;
-        private Button _btnCancel = null!;
-        private Label _lblStatus = null!;
-        private Label _lblHint = null!;
+        private readonly ComboBox _region = new()
+        {
+            AccessibleName = "区服", DropDownStyle = ComboBoxStyle.DropDownList,
+            FlatStyle = FlatStyle.Flat, Location = new Point(22, 44), Width = 416
+        };
+        private readonly TextBox _email = new()
+        {
+            AccessibleName = "邮箱", PlaceholderText = "战网已保存的邮箱",
+            Location = new Point(22, 111), Width = 416
+        };
+        private readonly Label _status = new()
+        {
+            Location = new Point(22, 231), Size = new Size(416, 48), AutoEllipsis = true, UseMnemonic = false
+        };
+        private readonly Button _launch;
+        private List<string> _baseline = [];
+        private CancellationTokenSource? _polling;
 
-        /// <summary>用户输入的邮箱（成功检测到登录后会回填）。</summary>
         public string Email { get; private set; } = "";
-
-        /// <summary>用户选择的区服代码（CN / US / EU / KR / TW）。</summary>
         public string SelectedRegion { get; private set; } = "CN";
-
-        /// <summary>用户是否点了确定（非模态窗口不能用 DialogResult 判断）。</summary>
         public bool Confirmed { get; private set; }
 
-        // ------------------------------------------------------------
-        //  登录检测状态
-        // ------------------------------------------------------------
-        /// <summary>点“启动并等待”之前的已记住账号集合，用于识别新增项。</summary>
-        private HashSet<string> _baseline = new(StringComparer.OrdinalIgnoreCase);
-        private CancellationTokenSource? _waitCts;
-        private DateTime _waitStartedAt;
-        private const int WaitTimeoutSeconds = 180;   // 3 分钟
-        private const int PollIntervalMs = 800;
-
-        public AddAccountDialog(string presetRegion = "CN")
+        public AddAccountDialog(string presetRegion)
         {
-            Text = "添加账号到区服";
-            // CenterParent 只对 ShowDialog（模态）生效；
-            // 本窗口是非模态的（Show(owner)），必须自己算位置，
-            // 否则会退化到屏幕左上角。见 OnShown。
+            SuspendLayout();
+            Text = "添加账号";
             StartPosition = FormStartPosition.Manual;
-            ClientSize = new Size(460, 268);
+            AutoScaleDimensions = new SizeF(96, 96);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ClientSize = new Size(460, 338);
             FormBorderStyle = FormBorderStyle.FixedDialog;
-            MinimizeBox = false;
-            MaximizeBox = false;
-            ShowIcon = false;
-            Font = new Font("Microsoft YaHei UI", 9F);
+            MinimizeBox = MaximizeBox = ShowIcon = false;
+            BackColor = Ui.Canvas;
+            ForeColor = Ui.Ink;
 
-            BuildUi();
-            PreselectRegion(presetRegion);
+            var regionLabel = Ui.Caption("区服");
+            regionLabel.Location = new Point(20, 17);
+            _region.Items.AddRange(RegionInfo.All);
+            _region.SelectedItem = RegionInfo.FromCode(presetRegion);
+            var emailLabel = Ui.Caption("邮箱");
+            emailLabel.Location = new Point(20, 84);
+            var hint = Ui.Caption("新账号可留空邮箱，启动战网后登录并勾选“记住密码”。");
+            hint.Location = new Point(20, 148);
+            hint.ForeColor = Ui.Muted;
+
+            _launch = Ui.Action("启动战网并等待登录", 176, OnLaunchAndWait);
+            _launch.Location = new Point(22, 182);
+            var rescan = Ui.Action("刷新检测", 100, (_, _) => Scan());
+            rescan.Location = new Point(206, 182);
+
+            var cancel = Ui.Action("取消", 88, (_, _) => Close());
+            cancel.Location = new Point(254, 282);
+            var add = Ui.Action("添加", 88, OnAdd, primary: true);
+            add.Location = new Point(350, 282);
+            Controls.AddRange([regionLabel, _region, emailLabel, _email, hint, _launch, rescan, _status, cancel, add]);
+            AcceptButton = add;
+            CancelButton = cancel;
+            ResumeLayout(performLayout: true);
         }
 
-        // ------------------------------------------------------------
-        //  界面
-        // ------------------------------------------------------------
-        private void BuildUi()
+        private void Status(string text, Color color)
         {
-            var lblRegion = new Label
-            {
-                Text = "区服：",
-                Location = new Point(20, 24),
-                AutoSize = true
-            };
-
-            _cmbRegion = new ComboBox
-            {
-                Location = new Point(90, 21),
-                Size = new Size(340, 25),
-                DropDownStyle = ComboBoxStyle.DropDownList
-            };
-            _cmbRegion.Items.AddRange(RegionInfo.All);
-            _cmbRegion.SelectedIndex = 0;
-
-            var lblEmail = new Label
-            {
-                Text = "邮箱：",
-                Location = new Point(20, 62),
-                AutoSize = true
-            };
-
-            _txtEmail = new TextBox
-            {
-                Location = new Point(90, 59),
-                Size = new Size(340, 25)
-            };
-
-            _lblHint = new Label
-            {
-                Text = "邮箱留空 = 直接打开该区服的战网登录一个新号（登录时请勾选“记住密码”）。",
-                Location = new Point(20, 92),
-                Size = new Size(420, 36),
-                ForeColor = Color.DimGray
-            };
-
-            _btnLaunch = new Button
-            {
-                Text = "启动战网并等待登录",
-                Location = new Point(20, 134),
-                Size = new Size(180, 30)
-            };
-            _btnLaunch.Click += OnLaunchAndWait;
-
-            _btnRescan = new Button
-            {
-                Text = "刷新检测",
-                Location = new Point(208, 134),
-                Size = new Size(100, 30)
-            };
-            _btnRescan.Click += (_, _) => ScanForNewAccounts(manual: true);
-
-            _lblStatus = new Label
-            {
-                Text = "",
-                Location = new Point(20, 172),
-                Size = new Size(420, 36),
-                ForeColor = Color.DimGray
-            };
-
-            _btnOk = new Button
-            {
-                Text = "确定",
-                Location = new Point(228, 218),
-                Size = new Size(100, 30),
-                DialogResult = DialogResult.None
-            };
-            _btnOk.Click += OnOk;
-
-            _btnCancel = new Button
-            {
-                Text = "取消",
-                Location = new Point(336, 218),
-                Size = new Size(100, 30),
-                DialogResult = DialogResult.Cancel
-            };
-
-            Controls.AddRange(new Control[]
-            {
-                lblRegion, _cmbRegion, lblEmail, _txtEmail, _lblHint,
-                _btnLaunch, _btnRescan, _lblStatus, _btnOk, _btnCancel
-            });
-
-            AcceptButton = _btnOk;
-            CancelButton = _btnCancel;
+            _status.Text = text;
+            _status.ForeColor = color;
         }
 
-        private void PreselectRegion(string code)
-        {
-            for (int i = 0; i < _cmbRegion.Items.Count; i++)
-            {
-                if (_cmbRegion.Items[i] is RegionInfo ri &&
-                    string.Equals(ri.Code, code, StringComparison.OrdinalIgnoreCase))
-                {
-                    _cmbRegion.SelectedIndex = i;
-                    return;
-                }
-            }
-        }
-
-        private RegionInfo? CurrentRegion => _cmbRegion.SelectedItem as RegionInfo;
-
-        // ------------------------------------------------------------
-        //  启动战网并等待登录
-        // ------------------------------------------------------------
         private async void OnLaunchAndWait(object? sender, EventArgs e)
         {
-            var region = CurrentRegion;
-            if (region == null)
-            {
-                MessageBox.Show(this, "请选择区服。", "提示",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
+            if (_region.SelectedItem is not RegionInfo region) return;
 
-            // 记录基线：启动前已经"记住密码"的账号
+            _polling?.Cancel();
+            try { _baseline = AccountSwitcher.LoadAccounts(); }
+            catch { _baseline = []; }
+
+            _launch.Enabled = false;
+            Status($"正在启动战网 · {region.DisplayName}", Ui.Blue);
             try
             {
-                _baseline = new HashSet<string>(AccountSwitcher.LoadAccounts(),
-                    StringComparer.OrdinalIgnoreCase);
-            }
-            catch
-            {
-                _baseline = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            }
-
-            SetWaiting(true, $"正在以 [{region.DisplayName}] 启动战网…");
-
-            try
-            {
-                await Task.Run(() => AccountSwitcher.LaunchForRegion(region.Region));
-                SetWaiting(false, "");
-                _lblStatus.ForeColor = Color.FromArgb(0, 100, 160);
-                _lblStatus.Text = $"已启动 [{region.DisplayName}] 的战网客户端。\r\n" +
-                                  "请在客户端里登录新账号（勾选“记住密码”），登录完成后会自动填到上面的邮箱框。";
-                StartPolling();
+                await Task.Run(() => AccountSwitcher.LaunchForRegion(region));
             }
             catch (Exception ex)
             {
-                SetWaiting(false, "启动失败：" + ex.Message);
-                _lblStatus.ForeColor = Color.FromArgb(180, 40, 40);
-                MessageBox.Show(this, ex.Message, "启动失败",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!IsDisposed) Status("启动失败：" + ex.Message, Ui.Error);
+                return;
+            }
+            finally
+            {
+                if (!IsDisposed) _launch.Enabled = true;
+            }
+            if (IsDisposed) return;
+
+            using var polling = new CancellationTokenSource();
+            _polling = polling;
+            try
+            {
+                await WaitForLogin(polling.Token);
+            }
+            catch (OperationCanceledException) { }
+            finally
+            {
+                if (_polling == polling) _polling = null;
             }
         }
 
-        /// <summary>后台轮询 Battle.net.config，发现新的已记住账号就回填。</summary>
-        private void StartPolling()
+        private async Task WaitForLogin(CancellationToken token)
         {
-            StopPolling();
-            _waitCts = new CancellationTokenSource();
-            _waitStartedAt = DateTime.Now;
-            var token = _waitCts.Token;
-
-            Task.Run(async () =>
+            var started = DateTime.UtcNow;
+            while (!token.IsCancellationRequested)
             {
-                while (!token.IsCancellationRequested)
+                List<string> saved;
+                try { saved = await Task.Run(AccountSwitcher.LoadAccounts, token); }
+                catch (OperationCanceledException) { throw; }
+                catch { saved = []; } // 客户端写入配置期间可能暂时无法读取。
+
+                if (token.IsCancellationRequested || FillNewAccount(saved)) return;
+                int seconds = (int)(DateTime.UtcNow - started).TotalSeconds;
+                if (seconds >= 180)
                 {
-                    try
-                    {
-                        var saved = AccountSwitcher.LoadAccounts();
-                        var added = saved
-                            .Where(x => !_baseline.Contains(x))
-                            .Distinct(StringComparer.OrdinalIgnoreCase)
-                            .ToList();
-
-                        if (added.Count > 0)
-                        {
-                            BeginInvoke(new Action(() =>
-                            {
-                                if (IsDisposed) return;
-
-                                _txtEmail.Text = added[0];
-                                _lblStatus.ForeColor = Color.FromArgb(0, 128, 64);
-                                _lblStatus.Text = added.Count == 1
-                                    ? $"✅ 检测到新登录的账号：{added[0]}\r\n点“确定”把它加入本地账号本。"
-                                    : $"✅ 检测到 {added.Count} 个新账号，已填入第一个：{added[0]}\r\n" +
-                                      "  其余：" + string.Join("、", added.Skip(1));
-                                StopPollingAndResetButton();
-                            }));
-                            return;
-                        }
-
-                        int waited = (int)(DateTime.Now - _waitStartedAt).TotalSeconds;
-                        if (waited >= WaitTimeoutSeconds)
-                        {
-                            BeginInvoke(new Action(() =>
-                            {
-                                if (IsDisposed) return;
-                                SetWaiting(false, "");
-                                _lblStatus.ForeColor = Color.FromArgb(160, 100, 0);
-                                _lblStatus.Text = $"等待超时（{WaitTimeoutSeconds} 秒）仍未检测到新账号。\r\n" +
-                                                  "请确认登录时勾选了“记住密码”；登录完成后也可点“刷新检测”。";
-                            }));
-                            return;
-                        }
-
-                        if (waited % 5 == 0)
-                        {
-                            BeginInvoke(new Action(() =>
-                            {
-                                if (IsDisposed) return;
-                                _lblStatus.Text = $"等待登录完成… 已等待 {waited} 秒\r\n" +
-                                                  "（登录时请勾选“记住密码”，否则无法被检测到）";
-                            }));
-                        }
-                    }
-                    catch
-                    {
-                        // 配置文件可能正被客户端写入，读取失败是正常的，下一轮再试
-                    }
-
-                    try { await Task.Delay(PollIntervalMs, token); }
-                    catch (TaskCanceledException) { return; }
+                    Status("等待超时。登录后请点“刷新检测”。", Ui.Warning);
+                    return;
                 }
-            }, token);
-        }
-
-        /// <summary>手动刷新一次：读当前已记住的账号，把新出现的填进去。</summary>
-        private void ScanForNewAccounts(bool manual)
-        {
-            List<string> saved;
-            try
-            {
-                saved = AccountSwitcher.LoadAccounts();
-            }
-            catch (Exception ex)
-            {
-                _lblStatus.ForeColor = Color.FromArgb(180, 40, 40);
-                _lblStatus.Text = "读取战网配置失败：" + ex.Message;
-                return;
-            }
-
-            var added = saved
-                .Where(x => !_baseline.Contains(x))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            if (added.Count > 0)
-            {
-                _txtEmail.Text = added[0];
-                _lblStatus.ForeColor = Color.FromArgb(0, 128, 64);
-                _lblStatus.Text = $"✅ 检测到新登录的账号：{added[0]}";
-                return;
-            }
-
-            if (manual)
-            {
-                _lblStatus.ForeColor = Color.FromArgb(160, 100, 0);
-                _lblStatus.Text = saved.Count == 0
-                    ? "战网里还没有记住任何账号。请在客户端登录并勾选“记住密码”。"
-                    : $"没有检测到新增账号（战网已记住 {saved.Count} 个）。\r\n" +
-                      "如果你登录的是已经记住过的账号，直接用上面的“确定”即可。";
+                if (seconds % 5 == 0) Status($"正在等待战网登录 · {seconds} 秒", Ui.Blue);
+                await Task.Delay(800, token);
             }
         }
 
-        private void SetWaiting(bool waiting, string status)
+        private bool FillNewAccount(List<string> saved)
         {
-            _btnLaunch.Enabled = !waiting;
-            _btnLaunch.Text = waiting ? "等待登录中…" : "启动战网并等待登录";
-            _lblStatus.Text = status;
+            var added = saved.Except(_baseline, StringComparer.OrdinalIgnoreCase).ToList();
+            if (added.Count == 0) return false;
+
+            _email.Text = added[0];
+            Status(added.Count == 1 ? "已填入邮箱，请确认后添加。"
+                : $"已填入第一个账号。其他账号：{string.Join("、", added.Skip(1))}", Ui.Green);
+            return true;
         }
 
-        /// <summary>只停止轮询，不改动界面文字。</summary>
-        private void StopPolling()
+        private void Scan()
         {
-            try { _waitCts?.Cancel(); } catch { }
-            _waitCts?.Dispose();
-            _waitCts = null;
-        }
-
-        /// <summary>停止轮询并把“等待登录”按钮恢复成可点。</summary>
-        private void StopPollingAndResetButton()
-        {
-            StopPolling();
-            SetWaiting(false, _lblStatus.Text);
-        }
-
-        // ------------------------------------------------------------
-        //  确定
-        // ------------------------------------------------------------
-        private void OnOk(object? sender, EventArgs e)
-        {
-            var region = CurrentRegion;
-            if (region == null)
-            {
-                MessageBox.Show(this, "请选择区服。", "提示",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            string email = _txtEmail.Text.Trim();
-
-            // 邮箱留空时，先尝试自动补一次（用户可能刚登录完但没等到轮询）
-            if (string.IsNullOrEmpty(email))
-            {
-                ScanForNewAccounts(manual: false);
-                email = _txtEmail.Text.Trim();
-            }
-
-            if (string.IsNullOrEmpty(email))
-            {
-                MessageBox.Show(this,
-                    "请输入邮箱，或点“启动战网并等待登录”用客户端登录一个新号。\r\n\r\n" +
-                    "注意：登录时请勾选“记住密码”，否则工具无法读取到该账号。",
-                    "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            // 校验邮箱必须已在 SavedAccountNames 里
             try
             {
                 var saved = AccountSwitcher.LoadAccounts();
-                bool exists = saved.Any(s => string.Equals(s, email, StringComparison.OrdinalIgnoreCase));
+                if (!FillNewAccount(saved))
+                    Status(saved.Count == 0 ? "请先在战网登录并勾选“记住密码”。"
+                        : $"未检测到新账号。已保存的 {saved.Count} 个账号可直接填写邮箱。", Ui.Warning);
+            }
+            catch (Exception ex) { Status("读取配置失败：" + ex.Message, Ui.Error); }
+        }
 
-                if (!exists)
+        private void OnAdd(object? sender, EventArgs e)
+        {
+            if (_region.SelectedItem is not RegionInfo region) return;
+            try
+            {
+                var saved = AccountSwitcher.LoadAccounts();
+                if (string.IsNullOrWhiteSpace(_email.Text) && !FillNewAccount(saved))
                 {
-                    MessageBox.Show(this,
-                        $"邮箱 {email} 未在战网中保存。\r\n\r\n" +
-                        "请先在战网客户端里用该账号登录一次，" +
-                        "并勾选“记住密码”，然后再回到这里添加。",
-                        "账号未保存",
-                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Status("请填写邮箱，或启动战网登录新账号。", Ui.Warning);
+                    _email.Focus();
                     return;
                 }
+
+                string email = _email.Text.Trim();
+                if (!saved.Contains(email, StringComparer.OrdinalIgnoreCase))
+                {
+                    Status("战网尚未保存此邮箱，请先登录并勾选“记住密码”。", Ui.Warning);
+                    return;
+                }
+                Email = email;
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this,
-                    "读取战网配置失败：" + ex.Message,
-                    "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Status("读取配置失败：" + ex.Message, Ui.Error);
                 return;
             }
 
-            Email = email;
             SelectedRegion = region.Code;
             Confirmed = true;
-
-            StopPolling();
             Close();
         }
 
-        /// <summary>
-        /// 非模态窗口按父窗口（主窗口）居中显示，而不是飞到屏幕左上角。
-        /// </summary>
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
-            CenterOnOwner();
-        }
-
-        private void CenterOnOwner()
-        {
-            Rectangle area;
-
-            if (Owner != null && Owner.Visible)
-            {
-                area = Owner.Bounds;
-            }
-            else
-            {
-                // 没有父窗口时兜底：屏幕工作区居中
-                area = Screen.FromPoint(Cursor.Position).WorkingArea;
-            }
-
+            // 非模态窗口需手动对齐到主窗口所在的屏幕。
+            var area = Owner?.Bounds ?? Screen.FromPoint(Cursor.Position).WorkingArea;
+            var screen = Screen.FromRectangle(area).WorkingArea;
             int x = area.Left + (area.Width - Width) / 2;
             int y = area.Top + (area.Height - Height) / 2;
-
-            // 别超出工作区
-            var wa = Screen.FromRectangle(area).WorkingArea;
-            x = Math.Max(wa.Left, Math.Min(x, wa.Right - Width));
-            y = Math.Max(wa.Top, Math.Min(y, wa.Bottom - Height));
-
-            Location = new Point(x, y);
+            Location = new Point(Math.Max(screen.Left, Math.Min(x, screen.Right - Width)),
+                                 Math.Max(screen.Top, Math.Min(y, screen.Bottom - Height)));
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            StopPolling();
+            _polling?.Cancel();
             base.OnFormClosed(e);
         }
     }

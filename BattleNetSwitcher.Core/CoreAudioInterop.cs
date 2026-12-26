@@ -1,13 +1,9 @@
-#nullable enable
 using System;
 using System.Runtime.InteropServices;
 
 namespace BattleNetSwitcher.Interop
 {
-    /// <summary>
-    /// Windows Core Audio (WASAPI) 会话管理相关的 COM 接口定义。
-    /// 参考：Windows SDK - audiopolicy.h / mmdeviceapi.h
-    /// </summary>
+    // COM 方法必须按 Windows SDK 的 audiopolicy.h 和 mmdeviceapi.h 中的顺序声明。
     internal static class CoreAudioInterop
     {
         public const int CLSCTX_ALL = 23; // CLSCTX_INPROC_SERVER | INPROC_HANDLER | LOCAL_SERVER | REMOTE_SERVER
@@ -58,20 +54,16 @@ namespace BattleNetSwitcher.Interop
         [PreserveSig] int GetState(out int pdwState);
     }
 
-    /// <summary>
-    /// IAudioSessionManager2 继承自 IAudioSessionManager，
-    /// 因此 vtable 中前两个方法来自基接口。
-    /// </summary>
     [ComImport]
     [Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F")]
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     internal interface IAudioSessionManager2
     {
-        // ---- IAudioSessionManager ----
+        // IAudioSessionManager
         [PreserveSig] int GetAudioSessionControl(IntPtr audioSessionGuid, int streamFlags, out IntPtr sessionControl);
         [PreserveSig] int GetSimpleAudioVolume(IntPtr audioSessionGuid, int streamFlags, out ISimpleAudioVolume audioVolume);
 
-        // ---- IAudioSessionManager2 ----
+        // IAudioSessionManager2
         [PreserveSig] int GetSessionEnumerator(out IAudioSessionEnumerator sessionEnum);
         [PreserveSig] int RegisterSessionNotification(IntPtr sessionNotification);
         [PreserveSig] int UnregisterSessionNotification(IntPtr sessionNotification);
@@ -88,16 +80,12 @@ namespace BattleNetSwitcher.Interop
         [PreserveSig] int GetSession(int sessionCount, out IAudioSessionControl2 session);
     }
 
-    /// <summary>
-    /// IAudioSessionControl2 继承自 IAudioSessionControl（9 个方法），
-    /// 之后追加 5 个方法，共 14 个。
-    /// </summary>
     [ComImport]
     [Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D")]
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     internal interface IAudioSessionControl2
     {
-        // ---- IAudioSessionControl ----
+        // IAudioSessionControl
         [PreserveSig] int GetState(out int pRetVal);
         [PreserveSig] int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
         [PreserveSig] int SetDisplayName([MarshalAs(UnmanagedType.LPWStr)] string value, IntPtr eventContext);
@@ -108,7 +96,7 @@ namespace BattleNetSwitcher.Interop
         [PreserveSig] int RegisterAudioSessionNotification(IntPtr newNotifications);
         [PreserveSig] int UnregisterAudioSessionNotification(IntPtr newNotifications);
 
-        // ---- IAudioSessionControl2 ----
+        // IAudioSessionControl2
         [PreserveSig] int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
         [PreserveSig] int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
         [PreserveSig] int GetProcessId(out uint pRetVal);

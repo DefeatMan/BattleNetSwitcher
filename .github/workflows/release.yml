@@ -21,17 +21,9 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      # ---------- 发布 4 个变体 ----------
-      #   gui-sc    → 自包含单文件 exe（直传，不 zip）
-      #   cli-sc    → 自包含单文件 exe（直传，不 zip）
-      #   gui-fxdep / cli-fxdep → exe + dll 目录（打包成 zip）
-      - name: Publish all variants
-        run: make publish
+      - name: Build Windows packages
+        run: make publish publish-package-fxdep
 
-      - name: Package fxdep
-        run: make publish-package-fxdep
-
-      # ---------- 生成哈希清单，供用户校验 ----------
       - name: Generate SHA256SUMS
         run: |
           cd build/publish

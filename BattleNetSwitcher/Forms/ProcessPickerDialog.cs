@@ -1,260 +1,128 @@
-#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Linq;
-using System.Runtime.Versioning;
 using System.Windows.Forms;
 
 namespace BattleNetSwitcher.Forms
 {
-    /// <summary>
-    /// 列出当前运行的进程（含完整路径），支持按进程名或路径搜索。
-    /// </summary>
-    [SupportedOSPlatform("windows")]
     internal sealed class ProcessPickerDialog : Form
     {
-        // 缓存枚举到的进程（一次枚举，多次过滤）
-        private sealed class ProcessInfo
+        private sealed record ProcessInfo(string Name, int Pid, string Path);
+
+        private readonly List<ProcessInfo> _processes = [];
+        private readonly TextBox _search = new() { AccessibleName = "搜索进程", PlaceholderText = "搜索进程名或路径" };
+        private readonly ListView _list = new()
         {
-            public string Name = "";
-            public int Pid;
-            public string Path = "";
-        }
-
-        private ListView _listView = null!;
-        private TextBox _txtSearch = null!;
-        private Button _btnOk = null!;
-        private Button _btnCancel = null!;
-        private Button _btnRefresh = null!;
-        private Label _lblCount = null!;
-
-        private readonly List<ProcessInfo> _allProcesses = new();
+            Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true,
+            MultiSelect = false, HideSelection = false, BorderStyle = BorderStyle.None,
+            Margin = new Padding(0, 12, 0, 12), AccessibleName = "运行中的进程"
+        };
+        private readonly Label _count = new()
+        {
+            AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Ui.Muted, Margin = Padding.Empty
+        };
 
         public string? SelectedPath { get; private set; }
 
         public ProcessPickerDialog()
         {
-            Text = "从运行中的进程选择";
+            SuspendLayout();
+            Text = "选择运行中的进程";
             StartPosition = FormStartPosition.CenterParent;
+            AutoScaleDimensions = new SizeF(96, 96);
+            AutoScaleMode = AutoScaleMode.Dpi;
             ClientSize = new Size(800, 520);
             MinimumSize = new Size(560, 360);
-            MinimizeBox = false;
-            MaximizeBox = true;
-            FormBorderStyle = FormBorderStyle.Sizable;
-            ShowIcon = false;
-            Font = new Font("Microsoft YaHei UI", 9F);
+            MinimizeBox = ShowIcon = false;
+            BackColor = Ui.Canvas;
+            ForeColor = Ui.Ink;
 
-            BuildUi();
+            var content = Ui.Page();
+            content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            content.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            Controls.Add(content);
+            _search.TextChanged += (_, _) => ApplyFilter();
+            content.Controls.Add(Ui.FieldRow(_search, Ui.Action("刷新", 84, (_, _) => LoadProcesses())));
+
+            _list.Columns.Add("进程名", 190);
+            _list.Columns.Add("PID", 76, HorizontalAlignment.Right);
+            _list.Columns.Add("可执行文件路径");
+            _list.ClientSizeChanged += (_, _) =>
+                _list.Columns[2].Width = Math.Max(180, _list.ClientSize.Width - _list.Columns[0].Width - _list.Columns[1].Width);
+            _list.DoubleClick += (_, _) => SelectProcess();
+            content.Controls.Add(_list);
+
+            var cancel = Ui.Action("取消", 88, (_, _) => DialogResult = DialogResult.Cancel);
+            var ok = Ui.Action("选择", 88, (_, _) => SelectProcess(), primary: true);
+            content.Controls.Add(Ui.FieldRow(_count, cancel, ok));
+            CancelButton = cancel;
+            AcceptButton = ok;
+            ResumeLayout(performLayout: true);
             LoadProcesses();
         }
 
-        private void BuildUi()
-        {
-            var lblSearch = new Label
-            {
-                Text = "搜索：",
-                Location = new Point(12, 15),
-                AutoSize = true
-            };
-
-            _txtSearch = new TextBox
-            {
-                Location = new Point(60, 12),
-                Size = new Size(400, 25),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
-            };
-            _txtSearch.TextChanged += (_, _) => ApplyFilter();
-            // 让回车直接“确定”
-            _txtSearch.KeyDown += (_, e) =>
-            {
-                if (e.KeyCode == Keys.Enter)
-                {
-                    e.SuppressKeyPress = true;
-                    OnOk();
-                }
-            };
-
-            _lblCount = new Label
-            {
-                Location = new Point(470, 15),
-                Size = new Size(320, 20),
-                TextAlign = ContentAlignment.MiddleRight,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                ForeColor = Color.DimGray
-            };
-
-            var lblTip = new Label
-            {
-                Text = "按进程名或路径匹配，不区分大小写；双击直接选中。",
-                Location = new Point(12, 42),
-                AutoSize = true,
-                ForeColor = Color.DimGray
-            };
-
-            _listView = new ListView
-            {
-                Location = new Point(12, 68),
-                Size = new Size(776, 400),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom,
-                View = View.Details,
-                FullRowSelect = true,
-                MultiSelect = false,
-                HideSelection = false,
-                GridLines = true
-            };
-            _listView.Columns.Add("进程名", 200);
-            _listView.Columns.Add("PID", 80, HorizontalAlignment.Right);
-            _listView.Columns.Add("可执行文件路径", 460);
-            _listView.DoubleClick += (_, _) => OnOk();
-
-            _btnRefresh = new Button
-            {
-                Text = "刷新",
-                Location = new Point(12, 478),
-                Size = new Size(100, 30),
-                Anchor = AnchorStyles.Left | AnchorStyles.Bottom
-            };
-            _btnRefresh.Click += (_, _) => LoadProcesses();
-
-            _btnOk = new Button
-            {
-                Text = "确定",
-                Location = new Point(576, 478),
-                Size = new Size(100, 30),
-                Anchor = AnchorStyles.Right | AnchorStyles.Bottom
-            };
-            _btnOk.Click += (_, _) => OnOk();
-
-            _btnCancel = new Button
-            {
-                Text = "取消",
-                Location = new Point(684, 478),
-                Size = new Size(100, 30),
-                Anchor = AnchorStyles.Right | AnchorStyles.Bottom,
-                DialogResult = DialogResult.Cancel
-            };
-
-            Controls.AddRange(new Control[]
-            {
-                lblSearch, _txtSearch, _lblCount, lblTip,
-                _listView, _btnRefresh, _btnOk, _btnCancel
-            });
-
-            CancelButton = _btnCancel;
-            AcceptButton = _btnOk;
-        }
-
-        // ------------------------------------------------------------
-        //  枚举进程
-        // ------------------------------------------------------------
         private void LoadProcesses()
         {
-            Cursor = Cursors.WaitCursor;
+            UseWaitCursor = true;
             try
             {
-                _allProcesses.Clear();
+                _processes.Clear();
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-                foreach (var proc in Process.GetProcesses())
+                foreach (var process in Process.GetProcesses())
                 {
-                    string? path;
-                    try { path = proc.MainModule?.FileName; }
-                    catch { continue; }   // 系统进程 / 权限不足
-
-                    if (string.IsNullOrEmpty(path)) continue;
-                    if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
-
-                    // 同一路径去重（多开进程）
-                    if (!seen.Add(path)) continue;
-
-                    _allProcesses.Add(new ProcessInfo
+                    using (process)
                     {
-                        Name = proc.ProcessName,
-                        Pid = proc.Id,
-                        Path = path
-                    });
+                        try
+                        {
+                            var path = process.MainModule?.FileName;
+                            if (path == null || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
+                            if (seen.Add(path)) _processes.Add(new ProcessInfo(process.ProcessName, process.Id, path));
+                        }
+                        catch { /* 进程可能已退出，或无权访问。 */ }
+                    }
                 }
-
-                _allProcesses.Sort((a, b) =>
-                    string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
-
+                _processes.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
                 ApplyFilter();
             }
-            finally
-            {
-                Cursor = Cursors.Default;
-            }
+            finally { UseWaitCursor = false; }
         }
 
-        // ------------------------------------------------------------
-        //  按当前搜索框过滤
-        // ------------------------------------------------------------
         private void ApplyFilter()
         {
-            string keyword = _txtSearch.Text.Trim();
-
-            IEnumerable<ProcessInfo> source = _allProcesses;
-
-            if (!string.IsNullOrEmpty(keyword))
-            {
-                source = source.Where(p =>
-                    p.Name.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
-                    p.Path.Contains(keyword, StringComparison.OrdinalIgnoreCase));
-            }
-
-            _listView.BeginUpdate();
+            string query = _search.Text.Trim();
+            _list.BeginUpdate();
             try
             {
-                _listView.Items.Clear();
-
-                foreach (var p in source)
+                _list.Items.Clear();
+                foreach (var process in _processes)
                 {
-                    var item = new ListViewItem(p.Name);
-                    item.SubItems.Add(p.Pid.ToString());
-                    item.SubItems.Add(p.Path);
-                    item.Tag = p.Path;
-                    _listView.Items.Add(item);
+                    if (!process.Name.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                        !process.Path.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    var item = new ListViewItem(process.Name) { Tag = process.Path };
+                    item.SubItems.Add(process.Pid.ToString());
+                    item.SubItems.Add(process.Path);
+                    _list.Items.Add(item);
                 }
-
-                // 恢复可能的选中（保持第一个选中，避免空白）
-                if (_listView.Items.Count > 0 && _listView.SelectedItems.Count == 0)
-                    _listView.Items[0].Selected = true;
+                if (_list.Items.Count > 0) _list.Items[0].Selected = true;
+                _count.Text = query.Length == 0
+                    ? $"共 {_processes.Count} 个进程"
+                    : $"{_list.Items.Count} / {_processes.Count} 个匹配";
             }
-            finally
-            {
-                _listView.EndUpdate();
-            }
-
-            _lblCount.Text = string.IsNullOrEmpty(keyword)
-                ? $"共 {_allProcesses.Count} 个进程"
-                : $"{_listView.Items.Count} / {_allProcesses.Count} 个匹配";
+            finally { _list.EndUpdate(); }
         }
 
-        // ------------------------------------------------------------
-        //  确定
-        // ------------------------------------------------------------
-        private void OnOk()
+        private void SelectProcess()
         {
-            if (_listView.SelectedItems.Count == 0)
+            if (_list.SelectedItems.Count == 0)
             {
-                MessageBox.Show(this, "请先选择一个进程。", "提示",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "请先选择一个进程。", "选择进程", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-
-            string? path = _listView.SelectedItems[0].Tag as string;
-            if (string.IsNullOrEmpty(path))
-            {
-                MessageBox.Show(this, "无法获取该进程的可执行文件路径。", "提示",
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
-            SelectedPath = path;
+            SelectedPath = (string)_list.SelectedItems[0].Tag!;
             DialogResult = DialogResult.OK;
-            Close();
         }
     }
 }

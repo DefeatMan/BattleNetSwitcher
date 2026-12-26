@@ -1,20 +1,10 @@
-#nullable enable
 using System.Collections.Generic;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace BattleNetSwitcher.Core.Snapshots
 {
-    /// <summary>
-    /// 单个注册表值的快照。
-    ///
-    /// value 字段的 JSON 表示依 kind 而定：
-    ///   REG_SZ / REG_EXPAND_SZ : 字符串
-    ///   REG_DWORD              : 数字
-    ///   REG_QWORD              : 数字
-    ///   REG_MULTI_SZ           : 字符串数组
-    ///   REG_BINARY / REG_NONE  : base64 字符串
-    /// </summary>
+    // JSON 类型由注册表值类型决定，二进制数据用 Base64 表示。
     internal sealed class RegistryValueSnapshot
     {
         [JsonPropertyName("name")]

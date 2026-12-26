@@ -1,4 +1,3 @@
-#nullable enable
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -14,24 +13,10 @@ using Microsoft.Win32;
 
 namespace BattleNetSwitcher.Core
 {
-    /// <summary>
-    /// 本地状态快照管理：把战网客户端的"关键文件 + UnifiedAuth 注册表子树"
-    /// 保存到工具缓存目录，切换账号时覆盖回去，让客户端直接续期而不弹浏览器。
-    ///
-    /// 存储布局（按 邮箱 + 区服 二维键）：
-    ///   %APPDATA%\BattleNetSwitcher\Snapshots\&lt;邮箱安全化&gt;__&lt;REGION&gt;\
-    ///     ├── manifest.json
-    ///     ├── registry.json
-    ///     └── files\
-    ///
-    /// 首次访问时会尝试迁移旧格式（&lt;邮箱安全化&gt;\）的目录到新格式。
-    /// </summary>
+    // 同一邮箱在不同区服保存独立快照。首次访问时迁移旧目录。
     [SupportedOSPlatform("windows")]
     internal static class SnapshotManager
     {
-        // ------------------------------------------------------------
-        //  常量
-        // ------------------------------------------------------------
         public const string UnifiedAuthSubPath =
             @"Software\Blizzard Entertainment\Battle.net\UnifiedAuth";
 
@@ -53,9 +38,6 @@ namespace BattleNetSwitcher.Core
         private static readonly object LegacyMigrateLock = new();
         private static bool _legacyMigrated;
 
-        // ------------------------------------------------------------
-        //  查询
-        // ------------------------------------------------------------
         public static bool Exists(string email, string region)
             => GetInfo(email, region) != null;
 
@@ -142,9 +124,6 @@ namespace BattleNetSwitcher.Core
             }
         }
 
-        // ------------------------------------------------------------
-        //  保存
-        // ------------------------------------------------------------
         public static SnapshotInfo Save(string email, string region, Action<string>? log = null)
         {
             void L(string m) => log?.Invoke(m);
@@ -290,9 +269,6 @@ namespace BattleNetSwitcher.Core
             }
         }
 
-        // ------------------------------------------------------------
-        //  恢复
-        // ------------------------------------------------------------
         public static void Restore(string email, string region, Action<string>? log = null)
         {
             void L(string m) => log?.Invoke(m);
@@ -355,9 +331,6 @@ namespace BattleNetSwitcher.Core
             L($"已恢复 UnifiedAuth，共 {regSnap.SubKeys.Count} 个子键。");
         }
 
-        // ------------------------------------------------------------
-        //  删除
-        // ------------------------------------------------------------
         /// <summary>删除某个 (邮箱, 区服) 的快照。</summary>
         public static bool Remove(string email, string region)
         {
@@ -412,9 +385,6 @@ namespace BattleNetSwitcher.Core
             return removed;
         }
 
-        // ------------------------------------------------------------
-        //  旧格式迁移（一次性、幂等）
-        // ------------------------------------------------------------
         private static void MigrateLegacyOnce()
         {
             if (_legacyMigrated) return;
@@ -481,16 +451,13 @@ namespace BattleNetSwitcher.Core
             }
         }
 
-        // ------------------------------------------------------------
-        //  内部工具
-        // ------------------------------------------------------------
         private static IEnumerable<string> EnumerateBattleNetFiles()
         {
             var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             try
             {
-                string configPath = AccountSwitcher.GetConfigPath();
+                string configPath = AccountSwitcher.ConfigPath;
                 string? configDir = Path.GetDirectoryName(configPath);
                 if (!string.IsNullOrEmpty(configDir)) dirs.Add(configDir);
             }

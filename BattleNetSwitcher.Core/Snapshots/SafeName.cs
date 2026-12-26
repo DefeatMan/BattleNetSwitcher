@@ -1,18 +1,8 @@
-#nullable enable
 using System.Text;
 
 namespace BattleNetSwitcher.Core.Snapshots
 {
-    /// <summary>
-    /// 把"邮箱"转换为 Windows 文件系统安全的目录名。
-    /// 规则：
-    ///   * 小写化
-    ///   * '@' → '_at_'
-    ///   * 仅保留 [a-z0-9._-]，其它字符 → '_'
-    ///   * 去掉首尾的 '.' / '-' / '_'
-    ///   * 空结果 → "default"
-    ///   * 超过 100 字符截断
-    /// </summary>
+    // 目录名参与查找已保存的快照，变更规则会影响现有数据。
     internal static class SafeName
     {
         public static string FromEmail(string email)

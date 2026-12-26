@@ -1,14 +1,10 @@
-#nullable enable
 using System;
 using System.Diagnostics;
 using System.Runtime.Versioning;
 
 namespace BattleNetSwitcher.Core
 {
-    /// <summary>
-    /// 通过 netsh advfirewall 管理出站阻止规则。
-    /// 需要管理员权限（已在 app.manifest 中请求）。
-    /// </summary>
+    // GUI 启用一键拔线时在启动阶段请求管理员权限。
     [SupportedOSPlatform("windows")]
     internal static class FirewallManager
     {
@@ -44,41 +40,6 @@ namespace BattleNetSwitcher.Core
             RunNetsh($"advfirewall firewall delete rule name=\"{ruleName}\"", ignoreExitCode: true);
         }
 
-        /// <summary>判断规则是否存在。</summary>
-        public static bool RuleExists(string ruleName)
-        {
-            if (string.IsNullOrWhiteSpace(ruleName)) return false;
-
-            try
-            {
-                var psi = new ProcessStartInfo
-                {
-                    FileName = "netsh",
-                    Arguments = $"advfirewall firewall show rule name=\"{ruleName}\"",
-                    WindowStyle = ProcessWindowStyle.Hidden,
-                    CreateNoWindow = true,
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
-                };
-
-                using var p = Process.Start(psi);
-                if (p == null) return false;
-
-                p.StandardOutput.ReadToEnd();
-                p.StandardError.ReadToEnd();
-                p.WaitForExit(5000);
-                return p.ExitCode == 0;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        // ------------------------------------------------------------
-        //  执行 netsh
-        // ------------------------------------------------------------
         private static void RunNetsh(string args, bool ignoreExitCode = false)
         {
             var psi = new ProcessStartInfo
