@@ -16,6 +16,11 @@ using Microsoft.Win32;
 
 namespace BattleNetSwitcher.Core
 {
+    internal sealed record SwitchWarning(string Message, string Detail)
+    {
+        public override string ToString() => $"{Message}：{Detail}";
+    }
+
     [SupportedOSPlatform("windows")]
     internal static class AccountSwitcher
     {
@@ -99,7 +104,7 @@ namespace BattleNetSwitcher.Core
         /// 恢复指定 (email, region) 的快照（不启动战网）。失败不抛异常，只返回 false。
         /// </summary>
         public static bool TryRestoreSnapshot(
-            string email, string region, Action<string>? log = null, Action<string>? onFailure = null)
+            string email, string region, Action<string>? log = null, Action<SwitchWarning>? onFailure = null)
         {
             void L(string m) => log?.Invoke(m);
 
@@ -119,16 +124,16 @@ namespace BattleNetSwitcher.Core
             }
             catch (Exception ex)
             {
-                (onFailure ?? log)?.Invoke($"恢复快照失败：{ex.Message}");
+                var warning = new SwitchWarning("恢复快照失败", ex.Message);
+                if (onFailure != null) onFailure(warning);
+                else log?.Invoke(warning.ToString());
                 return false;
             }
         }
 
-        // 配置切换成功后，非致命问题（如无法自动重启）交给调用方在状态行显示。
-        public static string? SwitchAccount(string targetEmail, RegionInfo region, bool restart = true)
+        public static IReadOnlyList<SwitchWarning> SwitchAccount(string targetEmail, RegionInfo region, bool restart = true)
         {
-            string? warning = null;
-            void Warn(string message) => warning = message;
+            var warnings = new List<SwitchWarning>();
 
             if (string.IsNullOrWhiteSpace(targetEmail))
                 throw new ArgumentException("目标邮箱不能为空。", nameof(targetEmail));
@@ -153,6 +158,8 @@ namespace BattleNetSwitcher.Core
             // 退出时客户端可能更新配置，必须在关闭后重新读取。
             var current = CurrentAccount();
             bool sameTarget = current?.Matches(targetEmail, region.Code) == true;
+            // 目标快照可能同时覆盖配置和 .backup，先保留原始字节，恢复后再写备份。
+            byte[] originalConfig = File.ReadAllBytes(configPath);
             bool snapshotRestored = false;
             if (AppSettings.Current.UseSnapshotOnSwitch && !sameTarget)
             {
@@ -164,10 +171,10 @@ namespace BattleNetSwitcher.Core
                     }
                     catch (Exception ex)
                     {
-                        Warn($"当前快照未更新：{ex.Message}");
+                        warnings.Add(new("原账号快照未更新", ex.Message));
                     }
                 }
-                snapshotRestored = TryRestoreSnapshot(targetEmail, region.Code, onFailure: Warn);
+                snapshotRestored = TryRestoreSnapshot(targetEmail, region.Code, onFailure: warnings.Add);
             }
 
             // 快照恢复会覆盖 Battle.net.config，需要重新读一次
@@ -184,14 +191,13 @@ namespace BattleNetSwitcher.Core
                     accounts.Insert(0, targetEmail);
             }
 
-            string backupPath = configPath + ".backup";
             try
             {
-                File.Copy(configPath, backupPath, overwrite: true);
+                File.WriteAllBytes(configPath + ".backup", originalConfig);
             }
             catch (Exception ex)
             {
-                Warn($"配置备份失败：{ex.Message}");
+                warnings.Add(new("配置备份失败", ex.Message));
             }
 
             var config = JsonNode.Parse(File.ReadAllText(configPath))
@@ -207,7 +213,7 @@ namespace BattleNetSwitcher.Core
                 clientNode["SavedAccountNames"] = string.Join(",", accounts);
             }
 
-            TrySetConfigRegion(clientNode, region, Warn);
+            TrySetConfigRegion(clientNode, region, warnings.Add);
 
             File.WriteAllText(configPath, config.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
 
@@ -217,18 +223,18 @@ namespace BattleNetSwitcher.Core
             }
             catch (Exception ex)
             {
-                Warn($"账号记录未保存：{ex.Message}");
+                warnings.Add(new("账号记录未保存", ex.Message));
             }
 
             if (restart)
             {
-                try { LaunchForRegion(region, Warn); }
-                catch (Exception ex) { Warn($"请手动启动战网。{ex.Message}"); }
+                try { LaunchForRegion(region, warnings.Add); }
+                catch (Exception ex) { warnings.Add(new("请手动启动战网", ex.Message)); }
             }
-            return warning;
+            return warnings;
         }
 
-        public static void LaunchForRegion(RegionInfo region, Action<string>? warn = null)
+        public static void LaunchForRegion(RegionInfo region, Action<SwitchWarning>? warn = null)
         {
             var exe = GetBattleNetPath();
             if (exe == null || !File.Exists(exe))
@@ -238,7 +244,7 @@ namespace BattleNetSwitcher.Core
             StartAsNormalUser(exe, args, Path.GetDirectoryName(exe) ?? "", warn);
         }
 
-        private static void TrySetConfigRegion(JsonNode clientNode, RegionInfo region, Action<string> log)
+        private static void TrySetConfigRegion(JsonNode clientNode, RegionInfo region, Action<SwitchWarning> warn)
         {
             try
             {
@@ -256,7 +262,7 @@ namespace BattleNetSwitcher.Core
             }
             catch (Exception ex)
             {
-                log($"区服未更新：{ex.Message}");
+                warn(new("区服未更新", ex.Message));
             }
         }
 
@@ -506,7 +512,7 @@ namespace BattleNetSwitcher.Core
 
         // 优先用当前桌面用户启动战网，失败时直接启动会继承本进程权限。
         private static void StartAsNormalUser(
-            string exePath, string arguments, string workingDir, Action<string>? warn)
+            string exePath, string arguments, string workingDir, Action<SwitchWarning>? warn)
         {
             if (string.IsNullOrWhiteSpace(exePath))
                 throw new ArgumentException("可执行文件路径不能为空。", nameof(exePath));
@@ -606,7 +612,7 @@ namespace BattleNetSwitcher.Core
             }
             catch (Exception ex)
             {
-                warn?.Invoke($"战网将以管理员权限启动：{ex.Message}");
+                warn?.Invoke(new("战网将以管理员权限启动", ex.Message));
 
                 Process.Start(new ProcessStartInfo
                 {

@@ -143,9 +143,10 @@ namespace BattleNetSwitcher.Cli
             var code = ResolveRegion(email, region, useConfig: false);
             if (code == null) return 1;
 
-            var warning = AccountSwitcher.SwitchAccount(email, RegionInfo.FromCode(code));
-            Console.WriteLine($"已切换到 {email} [{code}]。");
-            if (warning != null) Console.Error.WriteLine(warning);
+            var target = RegionInfo.FromCode(code);
+            var warnings = AccountSwitcher.SwitchAccount(email, target);
+            Console.WriteLine($"已切换到 {email} [{target.Code}]。");
+            foreach (var warning in warnings) Console.Error.WriteLine(warning);
             return 0;
         }
 

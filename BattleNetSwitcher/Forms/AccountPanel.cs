@@ -261,16 +261,19 @@ namespace BattleNetSwitcher.Forms
             SetStatus($"正在切换到 {email}…", Ui.Blue);
             try
             {
-                var warning = await Task.Run(() => AccountSwitcher.SwitchAccount(email, region, restart));
+                var warnings = await Task.Run(() => AccountSwitcher.SwitchAccount(email, region, restart));
                 if (IsDisposed) return;
                 bool switched = await WaitForAccountAsync(email, region.Code);
                 if (IsDisposed) return;
 
                 ReloadRegions();
-                if (!switched)
+                if (warnings.Count > 0)
+                {
+                    string result = switched ? "已切换" : "尚未确认切换结果";
+                    SetStatus($"{result}。{string.Join("，", warnings.Select(w => w.Message))}。", Ui.Warning);
+                }
+                else if (!switched)
                     SetStatus("尚未确认切换结果，请刷新列表。", Ui.Warning);
-                else if (warning != null)
-                    SetStatus($"已切换。{warning}", Ui.Warning);
                 else
                     SetStatus($"已切换到 {email}" + (restart ? "" : "，请手动启动战网。"), Ui.Green);
             }
